@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from installer_lifecycle import CONFIG, STATE, checked_path, plan_files, apply_files, restore_files, doctor_files
 
 ROOT = Path(__file__).resolve().parent
 FILES = {
@@ -170,73 +171,135 @@ def apply_settings(omp, dest, old, changes):
         raise
 
 
+def show_settings(old, changes):
+    print("OMP settings changes (explicit operator grants, not auth):")
+    for key, value in changes.items():
+        if key == "modelRoles":
+            previous = old.get(key, {})
+            added = {k: v for k, v in value.items() if previous.get(k) != v}
+            removed = sorted(set(previous) - set(value))
+            print("  modelRoles: add/update", json.dumps(added), "remove", json.dumps(removed))
+        elif key == "task.perCallModelAllow":
+            print("  task.perCallModelAllow: add", json.dumps([v for v in value if v not in old.get(key, [])]))
+        else:
+            print(" ", key, "=", json.dumps(value))
+    if not changes:
+        print("  No changes needed")
+
+
+def uninstall_settings(old):
+    roles = old.get("modelRoles", {})
+    if not isinstance(roles, dict):
+        raise ValueError("Global modelRoles is not a record")
+    remaining = {k: v for k, v in roles.items()
+                 if not (isinstance(v, str) and k == grant_key(v))}
+    return {"modelRoles": remaining} if remaining != roles else {}
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--apply", action="store_true", help="Perform the displayed changes")
-    p.add_argument("--sync-models", action="store_true", help="Synchronize only OMP settings from installed MRK config")
-    p.add_argument("--no-omp-config", action="store_true", help="Install files without changing OMP settings")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--update", action="store_true", help="Update an existing installation")
+    group.add_argument("--sync-models", action="store_true", help="Synchronize only OMP settings from installed MRK config")
+    group.add_argument("--doctor", action="store_true", help="Check installation and settings without writing")
+    group.add_argument("--uninstall", action="store_true", help="Remove MRK managed code and grants, preserving user config")
+    p.add_argument("--force", action="store_true", help="Back up and replace/remove unrecognized MRK code files")
+    p.add_argument("--no-omp-config", action="store_true", help="Skip OMP settings")
     p.add_argument("--agent-dir", type=Path)
     p.add_argument("--omp", default="omp", help="OMP executable")
     a = p.parse_args()
     if a.sync_models and a.no_omp_config:
         p.error("--sync-models conflicts with --no-omp-config")
+    if a.doctor and a.apply:
+        p.error("--doctor is read-only")
+    if a.force and (a.doctor or a.sync_models):
+        p.error("--force applies only to install/update/uninstall")
     omp = None if a.no_omp_config else Omp(a.omp)
-    dest = (a.agent_dir or (omp.path() if omp else Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home()/".omp"/"agent")))).expanduser().resolve()
-    if omp and omp.path() != dest:
-        p.error("--agent-dir does not match active OMP profile; select the profile first")
-    if not a.sync_models:
-        collisions = [dest/y for y in FILES.values() if (dest/y).exists() or (dest/y).is_symlink()]
-        for x, y in FILES.items():
-            print(f"{ROOT/x} -> {dest/y}")
-        if collisions:
-            p.error("Existing files; use --sync-models for settings only: "+", ".join(map(str, collisions)))
-    config_path = dest / "mrk/config.json" if a.sync_models else ROOT / "mrk/config.example.json"
-    old, changes = {}, {}
-    if omp:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        old = omp.global_values()
-        changes = plan_settings(config, old)
-        omp.preflight(changes)
-        print("OMP settings changes (explicit operator grants, not auth):")
-        for key, value in changes.items():
-            if key == "modelRoles":
-                previous = old.get(key, {})
-                added = {k: v for k, v in value.items() if previous.get(k) != v}
-                removed = sorted(set(previous) - set(value))
-                print("  modelRoles: add/update", json.dumps(added), "remove", json.dumps(removed))
-            elif key == "task.perCallModelAllow":
-                print("  task.perCallModelAllow: add", json.dumps([v for v in value if v not in old.get(key, [])]))
-            else:
-                print(" ", key, "=", json.dumps(value))
-        if not changes:
-            print("  No changes needed")
-    if not a.apply:
-        print("Dry run only; add --apply to perform these changes.")
-        return
-    created = []
     try:
-        if not a.sync_models:
-            for x, y in FILES.items():
-                target = dest/y
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not target.resolve().is_relative_to(dest):
-                    raise ValueError("Target escapes agent directory")
-                with target.open("xb") as out:
-                    created.append(target)
-                    with (ROOT/x).open("rb") as inp:
-                        shutil.copyfileobj(inp, out)
+        active = omp.path() if omp else None
+        dest = (a.agent_dir or active or Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home()/".omp"/"agent"))).expanduser().resolve()
+        if active and active != dest:
+            p.error("--agent-dir does not match active OMP profile; select the profile first")
+        version = json.loads((ROOT/"package.json").read_text(encoding="utf-8"))["version"]
+        print("MRK", version, "at", dest)
+        config_path = checked_path(dest, CONFIG)
+        if a.doctor:
+            problems = doctor_files(ROOT, dest, FILES, version)
+            try:
+                cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
+                configured_models(cfg)
+                if omp:
+                    changes = plan_settings(cfg, omp.global_values())
+                    if changes:
+                        problems.append("OMP settings need synchronization: " + ", ".join(changes))
+                    for key in ("task.perCallModel", "task.structured"):
+                        item = json.loads(omp.call("get", key, "--json"))
+                        expected = "on" if key == "task.perCallModel" else True
+                        if configured_models(cfg) and item.get("value") != expected:
+                            problems.append("Effective OMP setting differs: " + key)
+            except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+                problems.append("Config/CLI: " + str(exc))
+            for issue in problems:
+                print("WARN:", issue)
+            if not omp:
+                print("OMP checks skipped (--no-omp-config)")
+            print("Doctor:", "issues found" if problems else "file/settings checks passed")
+            print("Model authentication, provider quotas and actual task dispatch require /mrk-status and a real OMP session.")
+            return 1 if problems else 0
+
+        mode = "uninstall" if a.uninstall else "update" if a.update else "install"
+        file_changes = {} if a.sync_models else plan_files(ROOT, dest, FILES, version, mode, a.force)
+        for rel, (before, after) in file_changes.items():
+            print("REMOVE" if after is None else "CREATE" if before is None else "UPDATE", dest/rel)
+        if config_path.exists():
+            print("KEEP", config_path)
+        if not file_changes:
+            print("No MRK file changes needed")
+
+        old, changes = {}, {}
         if omp:
-            apply_settings(omp, dest, old, changes)
-    except BaseException:
-        for target in reversed(created):
-            target.unlink(missing_ok=True)
-        raise
-    print("MRK settings synchronized." if a.sync_models else "MRK installed.")
-    if omp:
-        print("Restart OMP and use /mrk-models and /mrk-status; authenticate providers separately.")
-    else:
-        print("OMP settings not changed. Run --sync-models --apply to configure them later.")
+            old = omp.global_values()
+            if a.uninstall:
+                changes = uninstall_settings(old)
+            else:
+                config_source = config_path if a.sync_models or config_path.exists() else ROOT/"mrk/config.example.json"
+                config = json.loads(config_source.read_text(encoding="utf-8-sig"))
+                changes = plan_settings(config, old)
+            omp.preflight(changes)
+            show_settings(old, changes)
+        elif not a.uninstall and not a.sync_models:
+            # Validate config even in file-only mode.
+            config_source = config_path if config_path.exists() else ROOT/"mrk/config.example.json"
+            configured_models(json.loads(config_source.read_text(encoding="utf-8-sig")))
+
+        if not a.apply:
+            print("Dry run only; add --apply to perform these changes.")
+            return 0
+        applied = apply_files(dest, file_changes)
+        try:
+            if omp:
+                apply_settings(omp, dest, old, changes)
+        except BaseException:
+            restore_files(dest, file_changes, applied)
+            raise
+        if a.uninstall:
+            print("MRK code removed; user config, backups and shared OMP settings retained.")
+        elif a.sync_models:
+            print("MRK settings synchronized.")
+        else:
+            print("MRK installed/updated; existing user config preserved.")
+        if omp:
+            print("Restart OMP; authenticate providers separately.")
+        else:
+            print("OMP settings not changed.")
+        return 0
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        print("MRK:", exc)
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            print(exc.stderr.strip())
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

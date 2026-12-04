@@ -12,7 +12,35 @@ python3 install.py
 python3 install.py --apply
 ```
 
-既存ファイルを上書きしない。Python 3.9+、Node 20+（テストのみ）。OMPのプロファイル等で場所が違う場合は `--agent-dir` を指定。起動後 `/mrk-models` で認証済みの正確なIDを確認し、`~/.omp/agent/mrk/config.json` の候補を置き換える。 `/mrk-status` で解決済みルートを表示する。例のIDは実環境で未確認。インストーラーは設定された完全なIDを委譲許可に追加するが、API認証や利用可能性は別途必要。Neonは通常の /model から選択する。MRKはモデルを勝手に切り替えない。
+既存のユーザー設定 `mrk/config.json` を保持し、MRK管理ファイルだけを更新する。Python 3.9+、Node 20+（テストのみ）。OMPのプロファイル等で場所が違う場合は `--agent-dir` を指定。起動後 `/mrk-models` で認証済みの正確なIDを確認し、`~/.omp/agent/mrk/config.json` の候補を置き換える。 `/mrk-status` で解決済みルートを表示する。例のIDは実環境で未確認。インストーラーは設定された完全なIDを委譲許可に追加するが、API認証や利用可能性は別途必要。Neonは通常の /model から選択する。MRKはモデルを勝手に切り替えない。
+
+## 更新・診断・削除
+
+OMPを終了してから、リポジトリのディレクトリで実行する。Windows PowerShellでも同じコマンド（python3 がない環境では python または py -3）を利用できる。
+
+```sh
+git pull
+python3 install.py --apply
+```
+
+`--apply` は新規導入・既存更新を自動判別する。既存の `mrk/config.json` は一切上書きしない。旧版の同一ファイル（CRLFも許容）はそのまま引き継ぎ、`mrk/install-state.json` に管理対象のハッシュを記録する。以後は旧ハッシュとの照合で更新可能。未知のファイルや手編集済みの管理ファイルは通常停止し、内容を確認してから `--force --apply` を指定すればバックアップ付きで更新する。
+
+| コマンド | 動作 |
+| --- | --- |
+| `python3 install.py` | 新規導入・更新のプレビュー |
+| `python3 install.py --apply` | 導入または更新、OMP設定同期 |
+| `python3 install.py --update --apply` | 既存導入のみ更新 |
+| `python3 install.py --sync-models --apply` | OMPのモデル許可設定だけ再同期 |
+| `python3 install.py --doctor` | ファイル、設定、OMP CLIの診断（書き込みなし） |
+| `python3 install.py --uninstall` | 削除のプレビュー |
+| `python3 install.py --uninstall --apply` | MRK管理コードと専用モデルロールを削除 |
+| `python3 install.py --no-omp-config --apply` | OMP設定を変更せず導入・更新 |
+
+更新・削除前の管理ファイルはエージェントディレクトリ直下の `mrk-files-backup-*` へ保存する。OMP設定は別途 `mrk-settings-backup-*` に退避。失敗時は変更したファイルと設定の復元を試みる。アンインストール後もユーザーの config.json、バックアップ、共有の OMP 設定（perCallModel、structured、allowlist）は残す。手動で変更したものや他の機能が利用している設定を消さないため。再インストール時は残した設定を再利用する。
+
+診断は認証・モデル利用枠・実際の task 呼び出しを検証しない。実行時の確認は `/mrk-models` と `/mrk-status` で行う。
+
+Pythonテスト: `python3 -m unittest discover -s tests -p "test_*.py"`。
 
 ## 設定
 
