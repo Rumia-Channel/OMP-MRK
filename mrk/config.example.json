@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "orchestrator": [
+    "antigravity-cli/gemini-4-neon",
+    "google/gemini-4-neon"
+  ],
+  "models": {
+    "routine": [
+      "deepseek/deepseek-flash",
+      "deepseek/deepseek-v4.1-flash"
+    ],
+    "lead": [
+      "devin-agent/swe-2.1",
+      "devin/swe-2.1"
+    ],
+    "advanced": [
+      "openai-codex/gpt-6.2-sol",
+      "openai/gpt-6.2-sol"
+    ],
+    "lastResort": [
+      "openai-codex/gpt-6.2-astra",
+      "openai/gpt-6.2-astra"
+    ]
+  },
+  "routes": {
+    "routine": [
+      "routine",
+      "lead",
+      "advanced",
+      "lastResort"
+    ],
+    "complex": [
+      "lead",
+      "advanced",
+      "lastResort"
+    ],
+    "hard": [
+      "advanced",
+      "lastResort"
+    ],
+    "review": [
+      "advanced",
+      "lead",
+      "lastResort"
+    ],
+    "extreme": [
+      "lastResort"
+    ]
+  },
+  "disabledRoles": [],
+  "maxAttempts": 4,
+  "advisors": {
+    "enabled": true,
+    "profiles": {
+      "standard": "lead",
+      "extreme": "lastResort"
+    }
+  }
+}
