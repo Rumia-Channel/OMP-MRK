@@ -43,8 +43,18 @@
       "advanced",
       "lead",
       "lastResort"
+    ],
+    "extreme": [
+      "lastResort"
     ]
   },
   "disabledRoles": [],
-  "maxAttempts": 4
+  "maxAttempts": 4,
+  "advisors": {
+    "enabled": true,
+    "profiles": {
+      "standard": "lead",
+      "extreme": "lastResort"
+    }
+  }
 }

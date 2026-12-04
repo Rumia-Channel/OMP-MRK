@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {validate,buildPlan,classify,runAdaptive} from "../mrk/engine.mjs";
+import {validate,buildPlan,classify,runAdaptive,buildAdvisorPlan,consultAdvisor} from "../mrk/engine.mjs";
 import {readFileSync} from "node:fs";
 const c=JSON.parse(readFileSync(new URL("../mrk/config.example.json",import.meta.url)));
 const model=id=>({provider:id.split("/")[0],id:id.split("/").slice(1).join("/")});
@@ -26,3 +26,17 @@ test("retry escalates and preserves handoff",async()=>{const {tool,calls}=make([
 test("external blocker does not escalate",async()=>{const {tool,calls}=make([ok("blocked")]);assert.equal((await runAdaptive(tool,req)).status,"blocked");assert.equal(calls.length,1);});
 test("exhaustion is finite",async()=>{const {tool,calls}=make(Array.from({length:4},()=>ok("retry")));assert.equal((await runAdaptive(tool,req)).status,"exhausted");assert.equal(calls.length,4);});
 test("native error does not retry",async()=>{const {tool,calls}=make([{hasError:true}]);assert.equal((await runAdaptive(tool,req)).status,"blocked");assert.equal(calls.length,1);});
+
+test("standard advisor selects lead",()=>assert.equal(buildAdvisorPlan(c,all,"standard").model,c.models.lead[0]));
+test("extreme advisor selects last resort",()=>assert.equal(buildAdvisorPlan(c,all,"extreme").model,c.models.lastResort[0]));
+test("standard unavailable does not escalate to Astra",()=>assert.equal(buildAdvisorPlan(c,[all[3]],"standard").status,"unavailable"));
+test("advisors optional for old configuration",()=>{const x=structuredClone(c);delete x.advisors;assert.equal(buildAdvisorPlan(x,all,"standard").status,"disabled");});
+test("advisor roles can be changed to future models",()=>{const x=structuredClone(c);x.models.future=["new/next-gen"];x.advisors.profiles.standard="future";assert.equal(buildAdvisorPlan(x,[model("new/next-gen")],"standard").model,"new/next-gen");});
+test("disabled advisor role is unavailable",()=>{const x=structuredClone(c);x.disabledRoles=["lead"];assert.equal(buildAdvisorPlan(x,all,"standard").status,"unavailable");});
+test("advisor does not consult same exact parent model",()=>assert.equal(buildAdvisorPlan(c,all,"standard",all[1]).status,"unavailable"));
+test("advisor config validates role",()=>{const x=structuredClone(c);x.advisors.profiles.extreme="missing";assert.throws(()=>validate(x));});
+test("extreme worker route begins at last resort",()=>assert.equal(buildPlan(c,all,"extreme").stages[0].role,"lastResort"));
+const q={profile:"standard",question:"Which design?",context:"Options and constraints"};
+test("consultation returns advice to parent with one task",async()=>{const calls=[];const tool={mrk_advisor_plan:async()=>({details:{plan:buildAdvisorPlan(c,all,"standard")}}),task:async args=>{calls.push(args);return {details:{results:[{id:"advisor",exitCode:0,structuredOutput:{status:"valid",data:{recommendation:"A",rationale:"Less complexity",risks:[],nextSteps:["verify A"],uncertainties:[]}}}]}};}};const r=await consultAdvisor(tool,q);assert.equal(r.status,"advice");assert.equal(calls.length,1);assert.equal(calls[0].agent,"mrk-advisor");assert.equal(calls[0].model,c.models.lead[0]);});
+test("unavailable advisor never starts a task",async()=>{let n=0;const r=await consultAdvisor({mrk_advisor_plan:async()=>({details:{plan:{status:"unavailable"}}}),task:async()=>{n++;}},q);assert.equal(r.status,"unavailable");assert.equal(n,0);});
+test("advisor invalid output stops, never retries",async()=>{let n=0;const r=await consultAdvisor({mrk_advisor_plan:async()=>({details:{plan:buildAdvisorPlan(c,all,"standard")}}),task:async()=>{n++;return {hasError:true};}},q);assert.equal(r.status,"blocked");assert.equal(n,1);});

@@ -1,0 +1,29 @@
+# Optional. Merge into your existing WATCHDOG.yml; do not replace blindly.
+# Replace model IDs with the actual OMP catalog IDs.
+advisors:
+  - name: MRK Strategy
+    enabled: true
+    model: devin-agent/swe-2.1
+    tools: []
+    includeReasoning: false
+    reviewMode: agent-end
+    reviewInterval: 1
+    syncBacklog: off
+    maxNotesPerUpdate: 2
+    instructions: |
+      Advise the primary coordinator only on material strategy errors, unverified claims,
+      missing requirements, or consequential risks. Do not micromanage implementation.
+      Stay silent if there is no concrete issue. Never contact or control workers.
+  - name: MRK Extreme Strategy
+    enabled: false
+    model: openai-codex/gpt-6.2-astra
+    tools: []
+    includeReasoning: false
+    reviewMode: agent-end
+    reviewInterval: 1
+    syncBacklog: off
+    maxNotesPerUpdate: 2
+    instructions: |
+      Exceptional difficulty only. Challenge the proposed strategy, identify fundamental
+      constraints and alternatives, and give actionable advice to the primary coordinator.
+      Do not claim to have executed or verified anything. Stay silent on trivial issues.

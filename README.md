@@ -22,8 +22,30 @@ python3 install.py --apply
 - `disabledRoles`: 例えば ["lastResort"] で高価な最終段を無効化。
 - `maxAttempts`: 1〜12。既定4。各モデルは1チェーンで最大1回。
 - `enabled`: MRK全体のオン/オフ。
+- `advisors.enabled`: 必要時に司令塔が相談する機能（既定 true）。
+- `advisors.profiles`: 相談プロファイル → `models` の役割名。既定は `standard: lead`（SWE-2.1）、`extreme: lastResort`（Astra）。モデル候補は `models` から解決する。
 
 初期ルート：routine は Flash→SWE→Sol→Astra、complex は SWE→Sol→Astra、hard は Sol→Astra。review は親と異なる系統を優先（実装者との独立性は親が別途確認）。SWEの常時中継は行わない。昇格はコードが実行し、親モデルへの再問い合わせを省く。複雑な実装をSWEから始める。SWEによるネストした管理は未実装。
+
+## 戦略アドバイザー（実装とは独立）
+
+Neon（または現在のメインモデル）が判断責任を持つ。通常の重要な設計・実装戦略については SWE-2.1 に相談し、最高難度の根本原因分析・独立した再検討には Astra を選択する。相談役は実装担当を管理しない。通常の小さな修正・進捗確認では呼ばない。通常相談が利用不能でも自動で Astra に切り替えない。相談結果を親が評価し、実装用ルートは別に選ぶ。
+
+```js
+import { consultAdvisor } from "/home/USER/.omp/agent/mrk/engine.mjs";
+const advice = await consultAdvisor(tool, {
+  profile: "standard", // exceptional problems: "extreme"
+  question: "この設計の重大な欠陥と改善策は？",
+  context: "要件・制約・既存案・観測結果を必要最小限で記述"
+});
+console.log(JSON.stringify(advice));
+```
+
+`mrk-advisor` は blocking / spawns: [] / tools: [] / advisor: false の専用エージェント。組込み調査・編集ツールを付与せず、構造化 yield で親だけに助言を返す。OMPのMCP・拡張・カスタムツールは別経路で追加され得るため、これは厳密なサンドボックスではない。外部ツールを一切持たせたくない場合は、該当セッションでそれらを無効にする。相談の回数制限（事前1回、重要な事情変化後1回）はプロンプト上の運用方針であり、強制的な利用枠制限ではない。最高難度の実装そのものを Astra に委譲する場合は `extreme` ルートも利用可能。従来の `routine` 昇格順は変更しない。
+
+### 任意：OMPネイティブの継続監視 Advisor
+
+必要時の相談に加えて、継続的にNeonをレビューさせる場合は、同梱の `examples/WATCHDOG.yml` を参考に既存のWATCHDOG設定へ手動で追加する。標準ではインストールしない。モデルIDを変更し、`/advisor configure` または `/advisor on` を利用する。SWE を通常監視、Astra を既定では無効とし、最高難度のセッションだけ手動で切り替える。両者を常時同時起動しない。OMPのネイティブ Advisor は主セッションのトランスクリプトを受信し、`tools: []` なら助言用の advise だけを持つ。必要時の相談とは別料金なので二重利用に注意。自動の難易度切替は MRK の consultAdvisor に限り、WATCHDOG 自体の切替は手動。
 
 ## OMP 側のモデル承認
 

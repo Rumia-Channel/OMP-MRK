@@ -9,7 +9,7 @@ p.add_argument("--apply", action="store_true")
 p.add_argument("--agent-dir", type=Path, default=Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home()/".omp"/"agent")))
 a = p.parse_args()
 root = Path(__file__).resolve().parent
-files = {"extensions/mrk.js":"extensions/mrk.js", "mrk/engine.mjs":"mrk/engine.mjs", "mrk/config.example.json":"mrk/config.json", "agents/mrk-worker.md":"agents/mrk-worker.md", "agents/mrk-reviewer.md":"agents/mrk-reviewer.md"}
+files = {"extensions/mrk.js":"extensions/mrk.js", "mrk/engine.mjs":"mrk/engine.mjs", "mrk/config.example.json":"mrk/config.json", "agents/mrk-worker.md":"agents/mrk-worker.md", "agents/mrk-reviewer.md":"agents/mrk-reviewer.md", "agents/mrk-advisor.md":"agents/mrk-advisor.md"}
 dest = a.agent_dir.expanduser().resolve()
 collisions = [dest/y for y in files.values() if (dest/y).exists() or (dest/y).is_symlink()]
 for x,y in files.items(): print(f"{root/x} -> {dest/y}")
