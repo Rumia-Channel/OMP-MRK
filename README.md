@@ -12,7 +12,7 @@ python3 install.py
 python3 install.py --apply
 ```
 
-既存ファイルを上書きしない。Python 3.9+、Node 20+（テストのみ）。OMPのプロファイル等で場所が違う場合は `--agent-dir` を指定。起動後 `/mrk-models` で認証済みの正確なIDを確認し、`~/.omp/agent/mrk/config.json` の候補を置き換える。 `/mrk-status` で解決済みルートを表示する。例のIDは実環境で未確認であり自動承認されない。Neonは通常の /model から選択する。MRKはモデルを勝手に切り替えない。
+既存ファイルを上書きしない。Python 3.9+、Node 20+（テストのみ）。OMPのプロファイル等で場所が違う場合は `--agent-dir` を指定。起動後 `/mrk-models` で認証済みの正確なIDを確認し、`~/.omp/agent/mrk/config.json` の候補を置き換える。 `/mrk-status` で解決済みルートを表示する。例のIDは実環境で未確認。インストーラーは設定された完全なIDを委譲許可に追加するが、API認証や利用可能性は別途必要。Neonは通常の /model から選択する。MRKはモデルを勝手に切り替えない。
 
 ## 設定
 
@@ -49,7 +49,17 @@ console.log(JSON.stringify(advice));
 
 ## OMP 側のモデル承認
 
-MRKはOMPのネイティブな per-call model 選択と承認を使用する。ユーザーのグローバル `config.yml` の既存内容に `task.perCallModel: "on"` と、実際に使うモデルの `modelRoles` 割当を追加する（既存のマップを置き換えないこと）。必要に応じ `task.perCallModelAllow` を調整し、MRK専用Agentに `task.agentModelOverrides` を設定しない。未承認モデルは実行されず、拒否時は停止する。 `omp config list` でインストール版の仕様を確認。JS eval、task、拡張機能が有効であること。自動承認や承認モードの変更は不要。
+MRKはOMPのネイティブな per-call model 選択と承認を使用する。`python3 install.py` は配置と設定変更をプレビューし、`--apply` で OMP 公式 `omp config set` により現在のグローバル設定に必要な変更を行う。手作業で YAML を編集する必要はない。
+
+- `task.perCallModel: "on"` と `task.structured: true` を設定する。これらは OMP 全体に効く。
+- 実行ルート・有効な相談役が参照するモデル候補の完全な ID を専用の `mrk_grant_<hash>` ロールとして追加する。他のロールを維持する。
+- `task.perCallModelAllow` が明示設定されている場合は既存の項目を残して MRK の完全な ID を追加する。未設定なら設定を作らない（絞り込みなし）。これはモデル委譲の許可範囲を意図的に拡張する。API認証、ツール承認モード、停止中プロバイダーの解除は変更しない。
+- 既存設定ファイルのバックアップを作り、書き込み結果を照合する。失敗時は変更したキーの復元を試みる。プロジェクト側の制限は上書きしない。
+- `omp config path` によりアクティブなプロファイルを検出する。OMPを終了してから実行することを推奨。`--agent-dir` の指定が現在のプロファイルと違う場合は停止する。
+
+モデルの変更後は `python3 install.py --sync-models` で確認し、`python3 install.py --sync-models --apply` で再同期する。以前の MRK 専用ロールは削除し、新しいものを追加する。以前の allowlist 項目は他の用途に影響させないため保持する（allowlist だけではモデルを許可できない）。MRKの設定だけインストールするには `--no-omp-config` を使う。新規導入時に例示IDを変更したい場合はリポジトリ内の `mrk/config.example.json` を先に編集する。
+
+MRK専用Agentの `task.agentModelOverrides` に競合がある場合は停止する。JS eval、task、拡張機能は有効である必要がある。既存のプロジェクトや環境変数の制限で実行できない場合は `omp config get task.perCallModel` 等で確認する。
 
 ## 実行
 
